@@ -1,0 +1,62 @@
+import cv2
+import numpy as np
+
+# ---- Step 1: Load Image ----
+image = cv2.imread("objects.jpg")   # Replace with your image file
+if image is None:
+    raise ValueError("Image not found. Place 'objects.jpg' in the same folder.")
+
+output = image.copy()
+gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+
+# ---- Step 2: Noise Removal ----
+blur = cv2.GaussianBlur(gray, (5, 5), 0)
+
+# ---- Step 3: Thresholding ----
+_, thresh = cv2.threshold(blur, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+
+# ---- Step 4: Morphological Operations ----
+kernel = np.ones((3, 3), np.uint8)
+opening = cv2.morphologyEx(thresh, cv2.MORPH_OPEN, kernel, iterations=2)
+
+# Sure background
+sure_bg = cv2.dilate(opening, kernel, iterations=3)
+
+# Distance transform for foreground
+dist_transform = cv2.distanceTransform(opening, cv2.DIST_L2, 5)
+_, sure_fg = cv2.threshold(dist_transform, 0.5 * dist_transform.max(), 255, 0)
+
+# Unknown region
+sure_fg = np.uint8(sure_fg)
+unknown = cv2.subtract(sure_bg, sure_fg)
+
+# ---- Step 5: Marker Labelling ----
+ret, markers = cv2.connectedComponents(sure_fg)
+markers = markers + 1   # Ensure background is not 0
+markers[unknown == 255] = 0
+
+# ---- Step 6: Apply Watershed ----
+markers = cv2.watershed(image, markers)
+output[markers == -1] = [0, 0, 255]   # Boundaries in red
+
+# ---- Step 7: Count & Label Objects ----
+unique_labels = np.unique(markers)
+object_count = len(unique_labels) - 2  # subtract background & boundary
+
+print("Number of objects detected:", object_count)
+
+# Draw contours around objects
+contours, _ = cv2.findContours(sure_fg, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+for i, cnt in enumerate(contours):
+    (x, y, w, h) = cv2.boundingRect(cnt)
+    cv2.rectangle(output, (x, y), (x + w, y + h), (0, 255, 0), 2)
+    cv2.putText(output, str(i+1), (x, y - 5),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+
+# ---- Step 8: Display ----
+cv2.imshow("Original", image)
+cv2.imshow("Thresholded", thresh)
+cv2.imshow("Watershed Segmentation", output)
+
+cv2.waitKey(0)
+cv2.destroyAllWindows()
